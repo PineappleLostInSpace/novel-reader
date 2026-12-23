@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         NovelPhoenix & Royal Road E-Ink Reader (Scroll UI Test)
 // @namespace    viwoods-reader
-// @version      0.48.6
+// @version      0.48.7
 // @updateURL    https://raw.githubusercontent.com/PineappleLostInSpace/novel-reader/main/reader.user.js
 // @downloadURL  https://raw.githubusercontent.com/PineappleLostInSpace/novel-reader/main/reader.user.js
-// @description  Paged reading with a single compact native-scroll toolbar, tap center for Aa, double-tap center for fullscreen.
+// @description  Paged reading with a single compact native-scroll toolbar, hold center for Aa, double-tap center for fullscreen.
 // @author       OpenAI
 // @match        https://novelphoenix.com/*
 // @match        https://www.novelphoenix.com/*
@@ -56,7 +56,14 @@
     pageTurnDirection: 'right'
   };
 
-  let settings = loadSettings();
+  const normalProfile = loadSettings();
+  const fullKey = STORAGE_KEY + '-fullscreen';
+  let fullProfile = null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(fullKey));
+    if (saved) fullProfile = {...normalProfile, ...saved};
+  } catch {}
+  let settings = normalProfile;
   let contentBlocks = [];
   let prevUrl = null;
   let nextUrl = null;
@@ -94,7 +101,11 @@
   }
 
   function saveSettings() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    normalProfile.pageTurnDirection = settings.pageTurnDirection;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(normalProfile));
+      if (fullProfile) localStorage.setItem(fullKey, JSON.stringify(fullProfile));
+    } catch {}
   }
 
   function cleanText(value = '') {
@@ -1141,20 +1152,28 @@
         z-index:10;
         right:8px;
         top:8px;
-        width:min(370px,calc(var(--stage-width,100vw) - 16px));
+        box-sizing:border-box;
+        width:min(370px,calc(50% - 8px));
+        overflow-wrap:anywhere;
         max-height:min(var(--panel-room,90vh),calc(var(--stage-height,100vh) - 16px));
         overscroll-behavior:contain;
         touch-action:pan-y;
-        overflow:auto;
-        padding:10px;
+        overflow-y:auto;
+        overflow-x:hidden;
+        padding:clamp(5px,1vw,10px);
         background:var(--panel);
         color:var(--fg);
         border:2px solid var(--fg);
         border-radius:8px;
         font:14px/1.2 system-ui,sans-serif;
-        --control:clamp(30px,calc((var(--panel-room,600px) - 172px) / 8),42px);
+        --control:clamp(30px,calc((var(--panel-room,600px) - 214px) / 8),42px);
       }
       #nper-panel.open { display:block; }
+      #nper-panel .nper-grid2 > * { min-width:0; }
+      #nper-panel #nper-profile { display:block; margin-bottom:6px; }
+      #nper-root.nper-narrow #nper-panel .nper-type,
+      #nper-root.nper-narrow #nper-panel .nper-grid2 { grid-template-columns:minmax(0,1fr); gap:3px; }
+      #nper-root.nper-narrow #nper-panel .nper-stepper { grid-template-columns:32px minmax(0,1fr) 32px; gap:3px; }
       #nper-panel :is(button,select) {
         min-width:0; min-height:0; height:var(--control);
         padding:0 4px; font-size:14px; margin:0;
@@ -1282,6 +1301,7 @@
       <button id="nper-left" aria-label="Previous page"></button>
       <button id="nper-right" aria-label="Next page"></button>
       <div id="nper-panel">
+        <strong id="nper-profile"></strong>
         <div class="nper-row">
           <label>Font size</label>
           <output id="nper-font-out"></output>
@@ -1410,9 +1430,55 @@
     return inner.scrollHeight <= inner.clientHeight + 1;
   }
 
+  function relativeY(box,reader,end=false) {
+    const r = reader.getBoundingClientRect();
+    switch ((readerRotation + 360) % 360) {
+      case 90: return r.right - (end ? box.left : box.right);
+      case 180: return r.bottom - (end ? box.top : box.bottom);
+      case 270: return (end ? box.right : box.left) - r.left;
+      default: return (end ? box.bottom : box.top) - r.top;
+    }
+  }
+
+  function characterBox(el,index) {
+    const walker = document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (index < node.length) {
+        const r = document.createRange();
+        r.setStart(node,index);
+        r.setEnd(node,index+1);
+        return r.getBoundingClientRect();
+      }
+      index -= node.length;
+    }
+    return el.getBoundingClientRect();
+  }
+
+  function restoreScrollAnchor(anchor) {
+    const reader = document.getElementById('nper-reader');
+    const el = document.getElementById('nper-article')?.children[anchor.blockIndex];
+    if (!el) return;
+    if (!anchor.blockIndex && !anchor.start) { reader.scrollTop = 0; return; }
+    const box = characterBox(el,anchor.start);
+    reader.scrollTop += relativeY(box,reader) - 2;
+  }
+
   function capturePageAnchor() {
     const reader = document.getElementById('nper-reader');
-    if (!reader || settings.mode !== 'paged') return null;
+    if (!reader) return null;
+    const article = reader.querySelector('#nper-article');
+    if (article) {
+      const first = Array.from(article.children).find(el => relativeY(el.getBoundingClientRect(),reader,true) > 2);
+      if (!first) return null;
+      let lo = 0, hi = first.textContent.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (relativeY(characterBox(first,mid),reader,true) > 2) hi = mid;
+        else lo = mid + 1;
+      }
+      return {blockIndex:Number(first.dataset.blockIndex),start:lo < first.textContent.length ? lo : 0};
+    }
 
     const pages = [...document.querySelectorAll('.nper-page')];
     const index = Math.max(
@@ -1447,13 +1513,14 @@
       for (const fragment of fragments) {
         const start = Number(fragment.dataset.start || 0);
         const end = Number(fragment.dataset.end || 0);
-        if (anchor.start >= start && anchor.start <= end) {
+        if (anchor.start >= start && anchor.start < end) {
           pageIndex = i;
           break outer;
         }
       }
     }
 
+    reader.scrollTop = 0;
     reader.scrollLeft = pageIndex * pageWidth();
   }
 
@@ -1506,11 +1573,16 @@
   let previousPages = null;
 
   function reusePageLayout(track, key, anchor) {
-    if (currentPageKey === key && track.childElementCount) {
+    const matches = pages => !anchor || Array.from(pages).some(page => {
+      const first = page.querySelector('[data-block-index]');
+      return first && Number(first.dataset.blockIndex) === anchor.blockIndex &&
+        Number(first.dataset.start) === anchor.start;
+    });
+    if (currentPageKey === key && track.childElementCount && matches(track.children)) {
       restorePageAnchor(anchor);
       return true;
     }
-    const hit = previousPages?.key === key ? previousPages : null;
+    const hit = previousPages?.key === key && matches(previousPages.nodes) ? previousPages : null;
     previousPages = currentPageKey && track.childElementCount ?
       { key:currentPageKey, nodes:Array.from(track.children), width:track.style.width } : null;
     currentPageKey = key;
@@ -1563,37 +1635,46 @@
 
     for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
       const block = blocks[blockIndex];
-      let remaining = block.text;
-      let sourceStart = 0;
+      // Force one page boundary at the exact source character. Keep the
+      // preceding text accessible by turning back, even inside long paragraphs.
+      const pinned = blockIndex === anchor?.blockIndex;
+      const cut = pinned && anchor.start > 0 && anchor.start < block.text.length ? anchor.start : 0;
+      for (const offset of cut ? [0,cut] : [0]) {
+        if (pinned && offset === cut && current.inner.childElementCount) startPage();
+        const limit = cut && offset === 0 ? cut : block.text.length;
+        let remaining = block.text.slice(offset,limit).trimEnd();
+        const sourceEnd = offset + remaining.length;
+        let sourceStart = offset;
 
-      while (remaining) {
-        const whole = blockElement(block, blockIndex, remaining, sourceStart);
-        current.inner.appendChild(whole);
-        if (fits(current.inner)) break;
-        whole.remove();
+        while (remaining) {
+          const whole = blockElement(block, blockIndex, remaining, sourceStart);
+          current.inner.appendChild(whole);
+          if (fits(current.inner)) break;
+          whole.remove();
 
-        // Move a whole paragraph to the next page whenever that can avoid a split.
-        if (current.inner.childElementCount > 0) {
-          startPage();
-          continue;
+          // Move a whole paragraph to the next page whenever that can avoid a split.
+          if (current.inner.childElementCount > 0) {
+            startPage();
+            continue;
+          }
+
+          // Split only a block that is taller than an otherwise empty page.
+          const prefix = longestFittingPrefix(
+            current.inner,
+            block,
+            blockIndex,
+            remaining,
+            sourceStart
+          );
+          const fragmentText = prefix || Array.from(remaining)[0] || '';
+          const fragment = blockElement(block, blockIndex, fragmentText, sourceStart);
+          fragment.classList.add('nper-split-fragment');
+          current.inner.appendChild(fragment);
+
+          remaining = remaining.slice(fragmentText.length).trimStart();
+          sourceStart = sourceEnd - remaining.length;
+          if (remaining) startPage();
         }
-
-        // Split only a block that is taller than an otherwise empty page.
-        const prefix = longestFittingPrefix(
-          current.inner,
-          block,
-          blockIndex,
-          remaining,
-          sourceStart
-        );
-        const fragmentText = prefix || Array.from(remaining)[0] || '';
-        const fragment = blockElement(block, blockIndex, fragmentText, sourceStart);
-        fragment.classList.add('nper-split-fragment');
-        current.inner.appendChild(fragment);
-
-        remaining = remaining.slice(fragmentText.length).trimStart();
-        sourceStart = block.text.length - remaining.length;
-        if (remaining) startPage();
       }
     }
 
@@ -1635,7 +1716,10 @@
     const orientationAnchor = pendingOrientationAnchor;
     pendingOrientationAnchor = null;
     if (settings.mode === 'paged') paginateContent(orientationAnchor || undefined);
-    else renderScrollingContent();
+    else {
+      renderScrollingContent();
+      if (orientationAnchor) restoreScrollAnchor(orientationAnchor);
+    }
 
     const usedPendingLanding = applyPendingChapterLanding();
 
@@ -1661,6 +1745,7 @@
     const root = document.getElementById('nper-root');
     if (!root) return;
 
+    if (readingPositionReady && !pendingOrientationAnchor) pendingOrientationAnchor = capturePageAnchor();
     root.dataset.theme = settings.theme;
     root.dataset.font = settings.font;
     root.dataset.originalItalics = settings.showOriginalItalics ? 'on' : 'off';
@@ -1685,6 +1770,8 @@
       if (el) el.value = value;
     };
 
+    document.getElementById('nper-profile').textContent =
+      settings === normalProfile ? 'Aa · Normal' : 'Aa · Fullscreen';
     set('nper-font-size', settings.fontSize);
     set('nper-line-height', settings.lineHeight);
     set('nper-margin', settings.margin);
@@ -1864,9 +1951,9 @@
       savedAt:Date.now()
     };
 
+    const anchor = pendingOrientationAnchor || capturePageAnchor();
+    if (anchor) position.anchor = anchor;
     if (settings.mode === 'paged') {
-      const anchor = capturePageAnchor();
-      if (anchor) position.anchor = anchor;
 
       const pages = Math.max(1, document.querySelectorAll('.nper-page').length);
       position.page = Math.max(
@@ -1893,12 +1980,18 @@
       saved = JSON.parse(localStorage.getItem(readingPositionKey()) || 'null');
     } catch {}
 
-    if (!saved || saved.mode !== settings.mode) return false;
+    if (!saved) return false;
+    if (Number.isInteger(saved.anchor?.blockIndex) && saved.anchor.blockIndex >= 0 &&
+        saved.anchor.blockIndex <= contentBlocks.length && Number.isInteger(saved.anchor.start) &&
+        saved.anchor.start >= 0) {
+      if (settings.mode === 'paged') paginateContent(saved.anchor);
+      else restoreScrollAnchor(saved.anchor);
+      return true;
+    }
+    if (saved.mode !== settings.mode) return false;
 
     if (settings.mode === 'paged') {
-      if (saved.anchor) {
-        restorePageAnchor(saved.anchor);
-      } else if (Number.isFinite(Number(saved.page))) {
+      if (Number.isFinite(Number(saved.page))) {
         const pages = Math.max(1, document.querySelectorAll('.nper-page').length);
         const page = Math.max(0, Math.min(pages - 1, Number(saved.page)));
         reader.scrollLeft = page * pageWidth();
@@ -2164,6 +2257,8 @@
     const panel = document.getElementById('nper-panel');
     if (!root) return;
 
+    const before = pendingOrientationAnchor || capturePageAnchor();
+    pendingOrientationAnchor = before;
     try {
       if (isFullscreen()) {
         if (document.exitFullscreen) {
@@ -2181,15 +2276,16 @@
       } else if (root.webkitRequestFullscreen) {
         root.webkitRequestFullscreen();
       } else {
+        pendingOrientationAnchor = null;
         showNotice('Fullscreen is not supported by this Firefox version.', 2600);
         return;
       }
 
-      // Fullscreen hides the physical top header. A single centre tap still
-      // opens the floating Aa settings panel without leaving fullscreen.
+      // Hold the center to access Aa when the toolbar is hidden.
       panel?.classList.remove('open');
       updateFullscreenButton();
     } catch (error) {
+      pendingOrientationAnchor = null;
       console.warn('[NovelPhoenix Reader] Fullscreen request failed.', error);
       showNotice('Firefox did not allow fullscreen.', 2600);
     }
@@ -2399,6 +2495,17 @@
         scrollTop:reader.scrollTop,
         chapterSwipe:!!e.target.closest('#nper-prev, #nper-next')
       };
+      const fraction = readerPoint(e.clientX,e.clientY).x / pageWidth();
+      if (reader.contains(e.target) && fraction > .33 && fraction < .67 &&
+          !$('nper-panel').classList.contains('open')) {
+        const press = gesture;
+        setTimeout(() => {
+          if (gesture !== press || press.moved || press.cancelled || !root.isConnected) return;
+          gesture = null;
+          suppressGestureClick();
+          toggleAaPanel();
+        }, 550);
+      }
     }, true);
 
     root.addEventListener('pointermove', e => {
@@ -2583,22 +2690,22 @@
 
     $('nper-font-size').addEventListener('input', e => {
       settings.fontSize = Number(e.target.value);
-      applySettings(true);
+      applySettings(false);
     });
 
     $('nper-line-height').addEventListener('input', e => {
       settings.lineHeight = Number(e.target.value);
-      applySettings(true);
+      applySettings(false);
     });
 
     $('nper-margin').addEventListener('input', e => {
       settings.margin = Number(e.target.value);
-      applySettings(true);
+      applySettings(false);
     });
 
     $('nper-weight').addEventListener('input', e => {
       settings.boldness = Number(e.target.value);
-      applySettings(true);
+      applySettings(false);
     });
 
     $('nper-font').addEventListener('change', e => {
@@ -2618,7 +2725,7 @@
 
     $('nper-mode').addEventListener('change', e => {
       settings.mode = e.target.value;
-      applySettings(true);
+      applySettings(false);
     });
 
     $('nper-theme').addEventListener('change', e => {
@@ -2660,12 +2767,20 @@
       else clearSwipeVisual();
       const active = isFullscreen();
       const leaving = wasNativeFullscreen && !active;
+      if (active === wasNativeFullscreen) return;
+      pendingOrientationAnchor ||= capturePageAnchor();
+      clearTimeout(snapTimer);
+      clearTimeout(positionSaveTimer);
       wasNativeFullscreen = active;
+      fullProfile ||= {...normalProfile};
+      fullProfile.pageTurnDirection = normalProfile.pageTurnDirection;
+      settings = active ? fullProfile : normalProfile;
       clearTimeout(centreTapTimer);
       centreTapTimer = 0;
       $('nper-panel').classList.remove('open');
       updateFullscreenButton();
-      onViewportResize();
+      updateReaderOrientation();
+      applySettings(false);
       if (leaving) requestAnimationFrame(() => {
         if (!$('nper-root') || isFullscreen()) return;
         window.scrollTo(0, Math.min(scrollBeforeFullscreen, headerHeight()));
@@ -2705,7 +2820,7 @@
       const x = readerPoint(e.clientX, e.clientY).x / pageWidth();
       if (x <= 0.33 || x >= 0.67) return;
       e.stopPropagation();
-      // First tap waits briefly, so Aa cannot flicker open before a double tap.
+      // A single center tap has no action.
       // The fullscreen call happens directly in the second trusted click:
       // Firefox requires this user activation and may reject delayed requests.
       if (centreTapTimer) {
@@ -2716,7 +2831,6 @@
       } else {
         centreTapTimer = setTimeout(() => {
           centreTapTimer = 0;
-          if ($('nper-root')) toggleAaPanel();
         }, CENTRE_DOUBLE_TAP_MS);
       }
     });
@@ -2748,7 +2862,8 @@
         updateReaderOrientation();
         if (settings.mode === 'paged' && readingPositionReady && !layoutFrame) {
           layoutContent(false);
-        } else if (settings.mode === 'scroll') {
+        } else if (settings.mode === 'scroll' && !layoutFrame) {
+          pendingOrientationAnchor = null;
           updateStatus();
         }
       });
@@ -2765,6 +2880,8 @@
   async function exitReader() {
     saveReadingPosition();
 
+    const before = pendingOrientationAnchor || capturePageAnchor();
+    pendingOrientationAnchor = before;
     try {
       if (isFullscreen()) {
         if (document.exitFullscreen) {
