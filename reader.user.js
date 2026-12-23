@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         NovelPhoenix & Royal Road E-Ink Reader (Scroll UI Test)
 // @namespace    viwoods-reader
-// @version      0.48.9
+// @version      0.48.10
 // @updateURL    https://raw.githubusercontent.com/PineappleLostInSpace/novel-reader/main/reader.user.js
 // @downloadURL  https://raw.githubusercontent.com/PineappleLostInSpace/novel-reader/main/reader.user.js
-// @description  Paged reading with a single compact native-scroll toolbar, toolbar-only Aa settings, double-tap center for fullscreen.
+// @description  Paged reading with a single compact native-scroll toolbar, Aa in toolbar or one-second center hold in fullscreen, double-tap center for fullscreen.
 // @author       OpenAI
 // @match        https://novelphoenix.com/*
 // @match        https://www.novelphoenix.com/*
@@ -2001,7 +2001,7 @@
     root.style.setProperty('--panel-room', Math.max(100, available - visibleHeight - 16) + 'px');
     root.style.setProperty('--header-in-view', `${visibleHeight}px`);
     uiVisible = !fullscreen && offset <= 1;
-    if (!uiVisible) document.getElementById('nper-panel')?.classList.remove('open');
+    if (!fullscreen && !uiVisible) document.getElementById('nper-panel')?.classList.remove('open');
     else fitAaPanel();
   }
 
@@ -2535,7 +2535,16 @@
       finishSwipe?.();
     }, true);
 
+    let holdTimer = 0;
+    const cancelHold = () => {
+      clearTimeout(holdTimer);
+      holdTimer = 0;
+    };
+    readerEvents.signal.addEventListener('abort', cancelHold, { once:true });
+    document.addEventListener('visibilitychange', cancelHold, listenerOptions);
+
     root.addEventListener('pointerdown', e => {
+      cancelHold();
       if (!e.isPrimary || e.button !== 0) {
         gesture = null;
         suppressGestureClick();
@@ -2579,6 +2588,23 @@
         scrollTop:reader.scrollTop,
         chapterSwipe:!!e.target.closest('#nper-prev, #nper-next')
       };
+      if (!isFullscreen() || !reader.contains(e.target) ||
+          $('nper-panel').classList.contains('open')) return;
+      const x = readerPoint(e.clientX,e.clientY).x / pageWidth();
+      if (x <= .33 || x >= .67) return;
+      const press = gesture;
+      holdTimer = setTimeout(() => {
+        holdTimer = 0;
+        if (gesture !== press || press.moved || press.cancelled || !root.isConnected ||
+            !isFullscreen() || document.hidden || $('nper-panel').classList.contains('open')) return;
+        gesture = null;
+        suppressGestureClick();
+        const panel = $('nper-panel');
+        $('nper-profile').value = 'full';
+        panel.classList.add('open');
+        panel.scrollTop = 0;
+        syncControls();
+      }, 1000);
     }, true);
 
     root.addEventListener('pointermove', e => {
@@ -2587,6 +2613,7 @@
       const dx = delta.x;
       const dy = delta.y;
       if (Math.hypot(dx, dy) > 10) {
+        cancelHold();
         gesture.moved = true;
         suppressGestureClick();
       }
@@ -2613,6 +2640,7 @@
 
     root.addEventListener('pointerup', e => {
       if (!gesture || e.pointerId !== gesture.pointerId) return;
+      cancelHold();
       const finished = gesture;
       gesture = null;
       const delta = readerDelta(e.clientX - finished.x, e.clientY - finished.y);
@@ -2652,6 +2680,7 @@
 
     root.addEventListener('pointercancel', e => {
       if (!gesture || e.pointerId !== gesture.pointerId) return;
+      cancelHold();
       gesture = null;
       suppressGestureClick();
       clearSwipeVisual();
@@ -2837,6 +2866,7 @@
     }, { passive:true });
 
     const handleFullscreenChange = () => {
+      cancelHold();
       if (!$('nper-root')) return;
       if (finishSwipe) finishSwipe();
       else clearSwipeVisual();
