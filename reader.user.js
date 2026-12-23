@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         NovelPhoenix & Royal Road E-Ink Reader (Scroll UI Test)
 // @namespace    viwoods-reader
-// @version      0.48.7
+// @version      0.48.9
 // @updateURL    https://raw.githubusercontent.com/PineappleLostInSpace/novel-reader/main/reader.user.js
 // @downloadURL  https://raw.githubusercontent.com/PineappleLostInSpace/novel-reader/main/reader.user.js
-// @description  Paged reading with a single compact native-scroll toolbar, hold center for Aa, double-tap center for fullscreen.
+// @description  Paged reading with a single compact native-scroll toolbar, toolbar-only Aa settings, double-tap center for fullscreen.
 // @author       OpenAI
 // @match        https://novelphoenix.com/*
 // @match        https://www.novelphoenix.com/*
@@ -1155,24 +1155,35 @@
         box-sizing:border-box;
         width:min(370px,calc(50% - 8px));
         overflow-wrap:anywhere;
-        max-height:min(var(--panel-room,90vh),calc(var(--stage-height,100vh) - 16px));
+        height:var(--aa-height,auto);
+        transform-origin:top right;
+        align-items:stretch;
+        gap:8px;
         overscroll-behavior:contain;
         touch-action:pan-y;
-        overflow-y:auto;
-        overflow-x:hidden;
+        overflow:hidden;
         padding:clamp(5px,1vw,10px);
         background:var(--panel);
         color:var(--fg);
         border:2px solid var(--fg);
         border-radius:8px;
         font:14px/1.2 system-ui,sans-serif;
-        --control:clamp(30px,calc((var(--panel-room,600px) - 214px) / 8),42px);
+        --control:clamp(30px,calc((var(--panel-room,600px) - 194px) / 9),42px);
       }
-      #nper-panel.open { display:block; }
+      #nper-panel.open { display:flex; flex-direction:column; }
+      #nper-panel.open.aa-split { flex-direction:row; }
+      #nper-panel .aa-group {
+        display:flex; flex-direction:column; justify-content:space-between;
+        flex:1 0 auto; min-width:0;
+      }
+      #nper-panel.aa-split .aa-group { flex:1 1 0; }
+      #nper-panel .aa-group > * { flex-shrink:0; }
+      #nper-panel .aa-group > div { min-width:0; }
+      #nper-panel .aa-group button { white-space:normal; line-height:1.1; }
       #nper-panel .nper-grid2 > * { min-width:0; }
       #nper-panel #nper-profile { display:block; margin-bottom:6px; }
-      #nper-root.nper-narrow #nper-panel .nper-type,
-      #nper-root.nper-narrow #nper-panel .nper-grid2 { grid-template-columns:minmax(0,1fr); gap:3px; }
+      #nper-panel.aa-stack .nper-type,
+      #nper-panel.aa-stack .nper-grid2 { grid-template-columns:minmax(0,1fr); gap:3px; }
       #nper-root.nper-narrow #nper-panel .nper-stepper { grid-template-columns:32px minmax(0,1fr) 32px; gap:3px; }
       #nper-panel :is(button,select) {
         min-width:0; min-height:0; height:var(--control);
@@ -1301,8 +1312,12 @@
       <button id="nper-left" aria-label="Previous page"></button>
       <button id="nper-right" aria-label="Next page"></button>
       <div id="nper-panel">
-        <strong id="nper-profile"></strong>
-        <div class="nper-row">
+        <div class="aa-group">
+        <select id="nper-profile" aria-label="Settings profile">
+          <option value="normal">Aa · Normal</option>
+          <option value="full">Aa · Fullscreen</option>
+        </select>
+        <div class="aa-setting"><div class="nper-row">
           <label>Font size</label>
           <output id="nper-font-out"></output>
         </div>
@@ -1310,9 +1325,9 @@
           <button id="nper-font-minus" type="button" aria-label="Decrease font size">−</button>
           <input id="nper-font-size" type="range" min="17" max="36" step="1">
           <button id="nper-font-plus" type="button" aria-label="Increase font size">+</button>
-        </div>
+        </div></div>
 
-        <div class="nper-row">
+        <div class="aa-setting"><div class="nper-row">
           <label>Line spacing</label>
           <output id="nper-line-out"></output>
         </div>
@@ -1320,9 +1335,9 @@
           <button id="nper-line-minus" type="button" aria-label="Decrease line spacing">−</button>
           <input id="nper-line-height" type="range" min="1.25" max="2.05" step="0.05">
           <button id="nper-line-plus" type="button" aria-label="Increase line spacing">+</button>
-        </div>
+        </div></div>
 
-        <div class="nper-row">
+        <div class="aa-setting"><div class="nper-row">
           <label>Margins</label>
           <output id="nper-margin-out"></output>
         </div>
@@ -1330,9 +1345,9 @@
           <button id="nper-margin-minus" type="button" aria-label="Decrease margins">−</button>
           <input id="nper-margin" type="range" min="14" max="72" step="2">
           <button id="nper-margin-plus" type="button" aria-label="Increase margins">+</button>
-        </div>
+        </div></div>
 
-        <div class="nper-row">
+        <div class="aa-setting"><div class="nper-row">
           <label>Font weight</label>
           <output id="nper-weight-out"></output>
         </div>
@@ -1340,8 +1355,10 @@
           <button id="nper-weight-minus" type="button" aria-label="Decrease font weight">−</button>
           <input id="nper-weight" type="range" min="400" max="600" step="100">
           <button id="nper-weight-plus" type="button" aria-label="Increase font weight">+</button>
-        </div>
+        </div></div>
 
+        </div>
+        <div class="aa-group">
         <div class="nper-type">
           <label for="nper-font">Typeface</label>
         <select id="nper-font">
@@ -1369,6 +1386,7 @@
         <div class="nper-grid2">
           <button id="nper-page-tap-mode" type="button">Page taps: Double</button>
           <button id="nper-hide-ui" type="button">Hide controls</button>
+        </div>
         </div>
       </div>
       <div id="nper-touch-free-top" class="nper-touch-free-zone" aria-hidden="true"></div>
@@ -1764,21 +1782,32 @@
     scheduleLayout(resetPage);
   }
 
+  // The toolbar can edit either profile without switching the reading view.
+  function aaProfile() {
+    return document.getElementById('nper-profile')?.value === 'full'
+      ? (fullProfile ||= {...normalProfile}) : normalProfile;
+  }
+
+  function commitAa() {
+    if (aaProfile() === settings) return applySettings(false);
+    saveSettings();
+    syncControls();
+  }
+
   function syncControls() {
     const set = (id, value) => {
       const el = document.getElementById(id);
       if (el) el.value = value;
     };
 
-    document.getElementById('nper-profile').textContent =
-      settings === normalProfile ? 'Aa · Normal' : 'Aa · Fullscreen';
-    set('nper-font-size', settings.fontSize);
-    set('nper-line-height', settings.lineHeight);
-    set('nper-margin', settings.margin);
-    set('nper-weight', settings.boldness);
-    set('nper-font', settings.font);
-    set('nper-mode', settings.mode);
-    set('nper-theme', settings.theme);
+    const profile = aaProfile();
+    set('nper-font-size', profile.fontSize);
+    set('nper-line-height', profile.lineHeight);
+    set('nper-margin', profile.margin);
+    set('nper-weight', profile.boldness);
+    set('nper-font', profile.font);
+    set('nper-mode', profile.mode);
+    set('nper-theme', profile.theme);
 
     const formatButton = (id, name, enabled) => {
       const button = document.getElementById(id);
@@ -1787,22 +1816,22 @@
       button.setAttribute('aria-pressed', String(enabled));
       button.setAttribute('aria-label', `${enabled ? 'Hide' : 'Show'} original ${name.toLowerCase()}`);
     };
-    formatButton('nper-show-italics', 'Italics', settings.showOriginalItalics);
-    formatButton('nper-show-bold', 'Bold', settings.showOriginalBold);
+    formatButton('nper-show-italics', 'Italics', profile.showOriginalItalics);
+    formatButton('nper-show-bold', 'Bold', profile.showOriginalBold);
 
     const out = (id, value) => {
       const el = document.getElementById(id);
       if (el) el.textContent = value;
     };
 
-    out('nper-font-out', `${settings.fontSize}px`);
-    out('nper-line-out', Number(settings.lineHeight).toFixed(2));
-    out('nper-margin-out', `${settings.margin}px`);
-    out('nper-weight-out', String(settings.boldness));
+    out('nper-font-out', `${profile.fontSize}px`);
+    out('nper-line-out', Number(profile.lineHeight).toFixed(2));
+    out('nper-margin-out', `${profile.margin}px`);
+    out('nper-weight-out', String(profile.boldness));
 
     const tapButton = document.getElementById('nper-page-tap-mode');
     if (tapButton) {
-      const single = settings.pageTapMode === 'single';
+      const single = profile.pageTapMode === 'single';
       tapButton.textContent = single ? 'Page taps: Single' : 'Page taps: Double';
       tapButton.title = single
         ? 'Use one tap on the page edge to change page'
@@ -1813,6 +1842,7 @@
       );
     }
 
+    fitAaPanel();
     const directionButton = document.getElementById('nper-page-direction');
     const nextOnLeft = settings.pageTurnDirection === 'left';
     if (directionButton) {
@@ -1901,6 +1931,59 @@
     setTimeout(() => n.remove(), ms);
   }
 
+  // Use the visible part of the rotated reading surface, excluding the toolbar.
+  function fitAaPanel() {
+    const panel = document.getElementById('nper-panel');
+    if (!panel?.classList.contains('open')) return;
+    const rect = document.getElementById('nper-surface').getBoundingClientRect();
+    const stage = panel.parentElement;
+    const viewport = window.visualViewport;
+    const x = viewport?.offsetLeft || 0, y = viewport?.offsetTop || 0;
+    const a = readerPoint(Math.max(rect.left,x),Math.max(rect.top,y));
+    const b = readerPoint(Math.min(rect.right,x + (viewport?.width || innerWidth)),
+                          Math.min(rect.bottom,y + (viewport?.height || innerHeight)));
+    const width = Math.floor(Math.abs(b.x-a.x)) - 16;
+    const height = Math.floor(Math.abs(b.y-a.y)) - 16;
+    if (width <= 0 || height <= 0) return;
+    const half = Math.floor(width / 2);
+    panel.style.right = (stage.clientWidth - Math.max(a.x,b.x) + 8) + 'px';
+    panel.style.top = (Math.min(a.y,b.y) + 8) + 'px';
+    panel.style.transform = 'none';
+    panel.style.setProperty('--aa-height', height + 'px');
+    // Try the full height on the right first. Only move past the midpoint
+    // when the controls cannot fit at that width.
+    const options = [
+      [Math.min(370,half),half < 270,false,13],
+      [Math.min(370,half),false,false,9],
+      [Math.min(width,Math.max(half,286)),false,false,9],
+      [Math.min(width,Math.max(half,506)),false,true,5],
+      [Math.min(width,Math.max(half,560)),false,true,5]
+    ];
+    const controls = panel.querySelectorAll('button,label,output');
+    for (let i=0; i<options.length; i++) {
+      const [w,stack,split,rows] = options[i];
+      if (w < 166 || (split && w < 360)) continue;
+      panel.style.width = w + 'px';
+      panel.classList.toggle('aa-stack',stack);
+      panel.classList.toggle('aa-split',split);
+      const space = height - (split ? 132 : stack ? 248 : 180);
+      const size = Math.min(46,Math.max(i===4 ? 28 : 34,Math.floor(space/rows)));
+      panel.style.setProperty('--control',size + 'px');
+      if (panel.scrollHeight <= panel.clientHeight && panel.scrollWidth <= panel.clientWidth &&
+          Array.from(controls).every(el=>el.scrollHeight <= el.clientHeight+1 && el.scrollWidth <= el.clientWidth+1)) return;
+    }
+    // Very short windows: scale the entire layout, keeping all controls reachable.
+    const split = width > height;
+    panel.classList.toggle('aa-split',split);
+    panel.classList.remove('aa-stack');
+    panel.style.setProperty('--control','32px');
+    panel.style.width = Math.max(split ? 552 : 286,width) + 'px';
+    panel.style.setProperty('--aa-height','auto');
+    const scale = Math.min(1,width/panel.offsetWidth,height/panel.offsetHeight);
+    panel.style.setProperty('--aa-height',Math.floor(height/scale) + 'px');
+    panel.style.transform = 'scale(' + scale + ')';
+  }
+
   function headerHeight() {
     return document.getElementById('nper-header')?.offsetHeight || 0;
   }
@@ -1918,6 +2001,8 @@
     root.style.setProperty('--panel-room', Math.max(100, available - visibleHeight - 16) + 'px');
     root.style.setProperty('--header-in-view', `${visibleHeight}px`);
     uiVisible = !fullscreen && offset <= 1;
+    if (!uiVisible) document.getElementById('nper-panel')?.classList.remove('open');
+    else fitAaPanel();
   }
 
   function setUiVisible(visible) {
@@ -2281,7 +2366,6 @@
         return;
       }
 
-      // Hold the center to access Aa when the toolbar is hidden.
       panel?.classList.remove('open');
       updateFullscreenButton();
     } catch (error) {
@@ -2495,17 +2579,6 @@
         scrollTop:reader.scrollTop,
         chapterSwipe:!!e.target.closest('#nper-prev, #nper-next')
       };
-      const fraction = readerPoint(e.clientX,e.clientY).x / pageWidth();
-      if (reader.contains(e.target) && fraction > .33 && fraction < .67 &&
-          !$('nper-panel').classList.contains('open')) {
-        const press = gesture;
-        setTimeout(() => {
-          if (gesture !== press || press.moved || press.cancelled || !root.isConnected) return;
-          gesture = null;
-          suppressGestureClick();
-          toggleAaPanel();
-        }, 550);
-      }
     }, true);
 
     root.addEventListener('pointermove', e => {
@@ -2588,17 +2661,19 @@
       location.href = chaptersUrl();
     });
 
-    const toggleAaPanel = () => {
-      updateHeaderVisibility();
-      $('nper-panel').classList.toggle('open');
-      updateFullscreenButton();
-    };
     $('nper-aa').addEventListener('click', () => {
       clearTimeout(centreTapTimer);
       centreTapTimer = 0;
-      toggleAaPanel();
+      updateHeaderVisibility();
+      if (isFullscreen() || !uiVisible) return;
+      const panel = $('nper-panel');
+      if (panel.classList.toggle('open')) {
+        $('nper-profile').value = 'normal';
+        panel.scrollTop = 0;
+        syncControls();
+      }
     });
-
+    $('nper-profile').addEventListener('change', syncControls);
 
     $('nper-flip').addEventListener('click', toggleFlip);
 
@@ -2658,7 +2733,7 @@
     });
 
     $('nper-page-tap-mode').addEventListener('click', () => {
-      settings.pageTapMode = settings.pageTapMode === 'single' ? 'double' : 'single';
+      aaProfile().pageTapMode = aaProfile().pageTapMode === 'single' ? 'double' : 'single';
       lastPageTap = null;
       saveSettings();
       syncControls();
@@ -2689,48 +2764,48 @@
     $('nper-weight-plus').addEventListener('click', () => nudgeRange('nper-weight', 1));
 
     $('nper-font-size').addEventListener('input', e => {
-      settings.fontSize = Number(e.target.value);
-      applySettings(false);
+      aaProfile().fontSize = Number(e.target.value);
+      commitAa();
     });
 
     $('nper-line-height').addEventListener('input', e => {
-      settings.lineHeight = Number(e.target.value);
-      applySettings(false);
+      aaProfile().lineHeight = Number(e.target.value);
+      commitAa();
     });
 
     $('nper-margin').addEventListener('input', e => {
-      settings.margin = Number(e.target.value);
-      applySettings(false);
+      aaProfile().margin = Number(e.target.value);
+      commitAa();
     });
 
     $('nper-weight').addEventListener('input', e => {
-      settings.boldness = Number(e.target.value);
-      applySettings(false);
+      aaProfile().boldness = Number(e.target.value);
+      commitAa();
     });
 
     $('nper-font').addEventListener('change', e => {
-      settings.font = e.target.value;
-      applySettings(false);
+      aaProfile().font = e.target.value;
+      commitAa();
     });
 
     $('nper-show-italics').addEventListener('click', () => {
-      settings.showOriginalItalics = !settings.showOriginalItalics;
-      applySettings(false);
+      aaProfile().showOriginalItalics = !aaProfile().showOriginalItalics;
+      commitAa();
     });
 
     $('nper-show-bold').addEventListener('click', () => {
-      settings.showOriginalBold = !settings.showOriginalBold;
-      applySettings(false);
+      aaProfile().showOriginalBold = !aaProfile().showOriginalBold;
+      commitAa();
     });
 
     $('nper-mode').addEventListener('change', e => {
-      settings.mode = e.target.value;
-      applySettings(false);
+      aaProfile().mode = e.target.value;
+      commitAa();
     });
 
     $('nper-theme').addEventListener('change', e => {
-      settings.theme = e.target.value;
-      applySettings(false);
+      aaProfile().theme = e.target.value;
+      commitAa();
     });
 
     let snapTimer = null;
