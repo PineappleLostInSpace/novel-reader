@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         NovelPhoenix & Royal Road E-Ink Reader (Scroll UI Test)
 // @namespace    viwoods-reader
-// @version      0.48.10
+// @version      0.49.0
 // @updateURL    https://raw.githubusercontent.com/PineappleLostInSpace/novel-reader/main/reader.user.js
 // @downloadURL  https://raw.githubusercontent.com/PineappleLostInSpace/novel-reader/main/reader.user.js
-// @description  Paged reading with a single compact native-scroll toolbar, Aa in toolbar or one-second center hold in fullscreen, double-tap center for fullscreen.
+// @description  NovelPhoenix, Royal Road and InkSerial. Paged reading with a single compact native-scroll toolbar, Aa in toolbar or one-second center hold in fullscreen, double-tap center for fullscreen.
 // @author       OpenAI
 // @match        https://novelphoenix.com/*
 // @match        https://www.novelphoenix.com/*
@@ -14,6 +14,8 @@
 // @include      https://www.novelphoenix.com/*
 // @include      https://www.royalroad.com/fiction/*/chapter/*
 // @include      https://royalroad.com/fiction/*/chapter/*
+// @match        https://inkserial.live/novels/*/chapter/*
+// @match        https://www.inkserial.live/novels/*/chapter/*
 // @run-at       document-idle
 // @grant        none
 // ==/UserScript==
@@ -24,6 +26,9 @@
   if (window.top !== window.self) return;
   if (document.getElementById('nper-root')) return;
 
+  const isInk = /^(?:www\.)?inkserial\.live$/i.test(location.hostname);
+  const inkChapter = isInk && location.pathname.match(/^(\/novels\/[^/]+)\/chapter\/([^/]+)\/?$/);
+  if (isInk && !inkChapter) return;
   const isRoyalRoad = /^(?:www\.)?royalroad\.com$/i.test(location.hostname);
   const royalRoadChapter = isRoyalRoad ? parseRoyalRoadChapter(location.pathname) : null;
   if (isRoyalRoad && !royalRoadChapter) return;
@@ -181,6 +186,13 @@
   }
 
   function findContentRoot() {
+    if (isInk) {
+      const article = document.querySelector('.reader-shell article[data-reader-content], .reader-shell article.chapter-content');
+      if (!article || article.closest('[hidden], [aria-hidden="true"]') ||
+          !article.getClientRects().length || getComputedStyle(article).visibility !== 'visible' ||
+          !article.innerText.trim()) return null;
+      return article;
+    }
     if (isRoyalRoad) {
       return document.querySelector('.chapter-inner.chapter-content') ||
         document.querySelector('.chapter-content, #chapter-content');
@@ -230,7 +242,7 @@
       .map(cleanText)
       .filter(Boolean);
 
-    return makeTextBlocks(root, isRoyalRoad ? lines : novelPhoenixStoryLines(lines));
+    return makeTextBlocks(root, (isRoyalRoad || isInk) ? lines : novelPhoenixStoryLines(lines));
   }
 
   function novelPhoenixStoryLines(lines) {
@@ -357,7 +369,7 @@
       });
     }
 
-    if (isRoyalRoad) return blocks;
+    if (isRoyalRoad || isInk) return blocks;
 
     // Only collapse exact adjacent duplicates. Do not globally deduplicate:
     // repeated sentences can be legitimate novel text.
@@ -460,6 +472,13 @@
   }
 
   function getChapterInfo() {
+    if (isInk) {
+      const shell = document.querySelector('.reader-shell');
+      const bookTitle = cleanText(shell.dataset.workTitle || shell.querySelector('a.small-link')?.textContent?.replace(/^←\s*/, '') || 'InkSerial');
+      const number = cleanText(shell.querySelector('.chapter-heading .kicker')?.textContent || 'Chapter ' + inkChapter[2]);
+      const title = cleanText(shell.querySelector('.chapter-heading h1')?.textContent || '');
+      return {bookTitle, chapterTitle: !title || title.startsWith(number) ? title || number : number + ' — ' + title};
+    }
     if (isRoyalRoad) {
       const docTitle = document.title.replace(/\s*\|\s*Royal Road\s*$/i, '').trim();
       const separator = docTitle.lastIndexOf(' - ');
@@ -543,6 +562,7 @@
   }
 
   function looksLikeChapterPage() {
+    if (isInk) return !!inkChapter;
     if (isRoyalRoad) return Boolean(royalRoadChapter);
     if (!/^\/novel\/[^/]+/i.test(location.pathname)) return false;
     if (/\/chapter(?:-|\/)/i.test(location.pathname)) return true;
@@ -568,6 +588,23 @@
   }
 
   function detectNavigation() {
+    if (isInk) {
+      const shell = document.querySelector('.reader-shell');
+      const target = direction => {
+        const href = shell.querySelector('.chapter-nav a[rel~="' + direction + '"], .chapter-nav a.' + direction)?.getAttribute('href') || shell.dataset[direction];
+        if (!href) return null;
+        try {
+          const url = new URL(href, location.href);
+          const base = inkChapter[1] + '/chapter/';
+          const id = url.pathname.slice(base.length).replace(/\/$/, '');
+          return url.origin === location.origin && url.pathname.startsWith(base) &&
+            id && !id.includes('/') && id !== inkChapter[2] ? url.href : null;
+        } catch { return null; }
+      };
+      prevUrl = target('prev');
+      nextUrl = target('next');
+      return;
+    }
     if (isRoyalRoad) {
       detectRoyalRoadNavigation();
       return;
@@ -651,6 +688,7 @@
   }
 
   function chaptersUrl() {
+    if (isInk) return location.origin + inkChapter[1] + '/chapters/';
     if (isRoyalRoad) return `${location.origin}${royalRoadChapter.fictionPath}`;
     const base = novelBasePath();
     return base ? `${location.origin}${base}/chapters` : location.origin;
@@ -3020,6 +3058,7 @@
     const root = findContentRoot();
 
     if (!root) {
+      if (isInk) return false;
       console.warn('[NovelPhoenix Reader] Could not identify chapter content yet.');
       return false;
     }
@@ -3031,7 +3070,7 @@
       0
     );
 
-    if (isRoyalRoad ? !contentBlocks.length : contentBlocks.length < 2 || totalChars < 300) {
+    if ((isRoyalRoad || isInk) ? !contentBlocks.length : contentBlocks.length < 2 || totalChars < 300) {
       console.warn(
         '[NovelPhoenix Reader] Chapter extraction looked incomplete. Waiting for page content.'
       );
@@ -3052,6 +3091,19 @@
   }
 
   function boot() {
+    if (isInk) {
+      // Only start when the site has displayed its chapter. Keep sign-in
+      // and pending translation screens usable, including after a long wait.
+      if (init()) return;
+      const watcher = new MutationObserver(() => {
+        if (init()) watcher.disconnect();
+      });
+      watcher.observe(document.querySelector('main') || document.body, {
+        subtree:true, childList:true, characterData:true, attributes:true,
+        attributeFilter:['hidden','aria-hidden','style','class']
+      });
+      return;
+    }
     let attempts = 0;
     const maxAttempts = 12;
 
